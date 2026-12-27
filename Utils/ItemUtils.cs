@@ -31,6 +31,6 @@ internal static class ItemUtils
         }
 
         var parentItems = item.GetAllParentItems();
-        return !parentItems.Any(i => i is InventoryEquipment);
+        return !parentItems.AsManaged().Any(i => i.TryCast<InventoryEquipment>() != null);
     }
 }

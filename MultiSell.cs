@@ -4,10 +4,10 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.Ragfair;
 using EFT.Utilities;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using QuickSellFlea.Patches;
 using QuickSellFlea.Utils;
 using UIFixesInterop;
-using UnityEngine;
 
 namespace QuickSellFlea;
 
@@ -17,7 +17,6 @@ internal static class MultiSell
 
     private static RagFair _ragFair;
     private static InventoryController _inventoryController;
-    private static InteractionButtonsContainer _interactionButtonsContainer;
     private static SimpleContextMenuButton _simpleContextMenuButton;
 
     private static readonly List<Item> _itemsToSell = [];
@@ -25,17 +24,17 @@ internal static class MultiSell
     private static int _receivedPrices;
     private static int _posted;
     private static bool _priceReady;
-    private static readonly Dictionary<Item, ItemAddress> _offerDict = [];
+    private static readonly List<(Item Item, ItemAddress Address)> _offers = [];
 
     private static void Reset()
     {
         _ragFair = null;
         _inventoryController = null;
-        _interactionButtonsContainer = null;
         _simpleContextMenuButton = null;
 
         _itemsToSell.Clear();
         _prices.Clear();
+        _offers.Clear();
         _receivedPrices = 0;
         _posted = 0;
         _priceReady = false;
@@ -52,9 +51,7 @@ internal static class MultiSell
         _ragFair = ragFair;
         _inventoryController = inventoryController;
 
-        _interactionButtonsContainer = (InteractionButtonsContainer)InteractionButtonsContainerHelper.InteractionButtonsContainerRef.GetValue(instance.ContextMenu);
-        _simpleContextMenuButton = _interactionButtonsContainer.GetButton(new("QUICKOFFER", "Fetching...",
-            ClickQuickOffer, ResourcesCache.Pop<Sprite>("Characteristics/Icons/AddOffer")));
+        _simpleContextMenuButton = instance.ContextMenu.CreateQuickOfferButton(ClickQuickOffer);
 
         _itemsToSell.AddRange(MultiSelect.Items.Where(i => i.CanSell()));
 
@@ -70,24 +67,14 @@ internal static class MultiSell
             _itemsToSell.RemoveRange(startIdx, countToRemove);
         }
 
-        ragFair._tradingSession.RagfairGetPrices(ReceivedPrices);
-    }
-
-    private static void ReceivedPrices(Result<Dictionary<string, float>> result)
-    {
-        if (_ragFair == null)
-        {
-            throw new NullReferenceException("RagFair was null?");
-        }
-
-        _ragFair.CG_RefreshItemPrices(result);
+        _ragFair.RefreshItemPrices();
 
         for (var i = 0; i < _itemsToSell.Count; i++)
         {
             var item = _itemsToSell[i];
             var priceData = new PriceData();
             _prices.Add(item.Id, priceData);
-            _ragFair.GetMarketPrices(item.TemplateId, priceData.SetPrice);
+            _ragFair.GetMarketPrices(item.StringTemplateId, (Action<ItemMarketPrices>)priceData.SetPrice);
         }
     }
 
@@ -183,12 +170,13 @@ internal static class MultiSell
                     break;
             }
 
-            _offerDict.Add(item, item.Parent);
+            _offers.Add((item, item.Parent));
             if (!CSF_Plugin.SkipMode.Value)
             {
                 item.Parent.RaiseRemoveEvent(item, CommandStatus.Begin, _inventoryController);
             }
-            _ragFair.AddOffer(false, [item.Id], [postData], HandlePostAddOffer);
+            _ragFair.AddOffer(false, new Il2CppStringArray([item.Id]), new Il2CppReferenceArray<BarterTemplate>([postData]),
+                (Action)HandlePostAddOffer);
         }
 
         Singleton<GUISounds>.Instance.PlayUISound(EUISoundType.TradeOperationComplete);
@@ -204,7 +192,7 @@ internal static class MultiSell
 #endif
             if (!CSF_Plugin.SkipMode.Value)
             {
-                foreach ((var item, var address) in _offerDict)
+                foreach ((var item, var address) in _offers)
                 {
                     address.RaiseRemoveEvent(item,
                         address.Equals(item.CurrentAddress) ? CommandStatus.Failed : CommandStatus.Succeed,

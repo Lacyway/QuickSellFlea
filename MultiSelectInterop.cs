@@ -1,5 +1,5 @@
 ﻿using System.Reflection;
-using BepInEx.Bootstrap;
+using BepInEx.Unity.IL2CPP;
 using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
@@ -14,7 +14,7 @@ namespace UIFixesInterop;
 /// </summary>
 internal static class MultiSelect
 {
-    private static readonly Version _requiredVersion = new(2, 5);
+    private static readonly SemanticVersioning.Version _requiredVersion = new(2, 5, 0);
 
     private static bool? _uIFixesLoaded;
 
@@ -100,12 +100,12 @@ internal static class MultiSelect
         {
             if (!_uIFixesLoaded.HasValue)
             {
-                var present = Chainloader.PluginInfos.TryGetValue("com.tyfon.uifixes", out var pluginInfo);
+                var present = IL2CPPChainloader.Instance.Plugins.TryGetValue("com.tyfon.uifixes", out var pluginInfo);
                 _uIFixesLoaded = present && pluginInfo.Metadata.Version >= _requiredVersion;
 
                 if (_uIFixesLoaded.Value)
                 {
-                    _multiSelectType = Type.GetType("UIFixes.MultiSelectController, Tyfon.UIFixes");
+                    _multiSelectType = pluginInfo.Instance?.GetType().Assembly.GetType("UIFixes.MultiSelectController");
                     if (_multiSelectType != null)
                     {
                         _getCountMethod = AccessTools.Method(_multiSelectType, "GetCount");

@@ -1,6 +1,8 @@
 ﻿using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+using BepInEx.Unity.IL2CPP.Configuration;
 using Comfort.Common;
 using EFT.Communications;
 using EFT.HandBook;
@@ -8,15 +10,17 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.Ragfair;
 using QuickSellFlea.Patches;
+using SPTushonka.Reflection.Il2Cpp;
 using UnityEngine;
 
 namespace QuickSellFlea;
 
 [BepInPlugin("com.lacyway.csf", "QuickSellFlea", PluginVersion)]
+[BepInDependency("com.sptushonka.core")]
 [BepInDependency("com.tyfon.uifixes", BepInDependency.DependencyFlags.SoftDependency)]
-internal class CSF_Plugin : BaseUnityPlugin
+internal class CSF_Plugin : BasePlugin
 {
-    public const string PluginVersion = "1.4.5";
+    public const string PluginVersion = "1.5.0";
 
     internal static ManualLogSource CSF_Logger;
     private static readonly EPostingCurrency[] _currencyValues =
@@ -29,9 +33,9 @@ internal class CSF_Plugin : BaseUnityPlugin
     public static ConfigEntry<EPostingCurrency> PostingCurrency { get; set; }
     public static ConfigEntry<KeyboardShortcut> ChangeCurrencyKey { get; set; }
 
-    protected void Awake()
+    public override void Load()
     {
-        CSF_Logger = Logger;
+        CSF_Logger = Log;
         CSF_Logger.LogInfo($"{nameof(CSF_Plugin)} v{PluginVersion} has been loaded.");
 
         Hotkey = Config.Bind("QuickSellFlea", "Hotkey", new KeyboardShortcut(KeyCode.LeftControl),
@@ -47,10 +51,13 @@ internal class CSF_Plugin : BaseUnityPlugin
         ChangeCurrencyKey = Config.Bind("QuickSellFlea", "Change Currency Key", new KeyboardShortcut(KeyCode.Insert),
             new ConfigDescription("The key used to quickly change posting currency"));
 
+        Il2CppInjection.RegisterAll(typeof(CSF_Plugin).Assembly, Log);
+        AddComponent<CSF_Component>();
+
         new ItemUiContext_GetItemContextInteractions_Patch().Enable();
     }
 
-    protected void Update()
+    internal static void CheckChangeCurrencyKey()
     {
         if (Input.GetKeyDown(ChangeCurrencyKey.Value.MainKey) && AreModifiersPressed(ChangeCurrencyKey.Value))
         {
@@ -58,7 +65,7 @@ internal class CSF_Plugin : BaseUnityPlugin
         }
     }
 
-    private void ChangeCurrency()
+    private static void ChangeCurrency()
     {
         var currentIndex = Array.IndexOf(_currencyValues, PostingCurrency.Value);
         PostingCurrency.Value = _currencyValues[(currentIndex + 1) % _currencyValues.Length];
@@ -101,7 +108,7 @@ public struct PostPriceData(RagFair ragFair, InventoryController inventoryContro
     public readonly ItemContext ItemContext = itemContext;
     public readonly Handbook HandbookClass = handbookClass;
     public readonly bool SelectAll = selectAll;
-    public readonly Dictionary<Item, ItemAddress> OfferDict = [];
+    public readonly List<(Item Item, ItemAddress Address)> Offers = [];
     public readonly SimpleContextMenuButton SimpleContextMenuButton = button;
     public List<Item> Items;
 
