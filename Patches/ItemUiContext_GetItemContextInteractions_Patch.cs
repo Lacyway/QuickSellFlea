@@ -6,8 +6,9 @@ using EFT.Trading;
 using EFT.UI;
 using EFT.UI.Ragfair;
 using EFT.Utilities;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using QuickSellFlea.Utils;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UIFixesInterop;
 using UnityEngine;
 
@@ -27,9 +28,7 @@ internal class ItemUiContext_GetItemContextInteractions_Patch : ModulePatch
     }
 
     [PatchPostfix]
-    public static void Postfix(ItemUiContext __instance,
-        InventoryController ____inventoryController, Dictionary<EItemInfoButton, string> ____contextMenuCustomNames,
-        ItemContext itemContext, ContextInteractions<EItemInfoButton> ____currentContextInteractions)
+    public static void Postfix(ItemUiContext __instance, ItemContext itemContext)
     {
         if (!CanPost)
         {
@@ -43,7 +42,9 @@ internal class ItemUiContext_GetItemContextInteractions_Patch : ModulePatch
         }
 #pragma warning restore CS0618 // Type or member is obsolete
 
-        if (____currentContextInteractions == null)
+        var inventoryController = __instance._inventoryController;
+        var currentContextInteractions = __instance._currentContextInteractions;
+        if (currentContextInteractions == null)
         {
             return;
         }
@@ -65,7 +66,7 @@ internal class ItemUiContext_GetItemContextInteractions_Patch : ModulePatch
             return;
         }
 
-        if (____inventoryController == null)
+        if (inventoryController == null)
         {
 #if DEBUG
             Logger.LogWarning("InventoryController was null");
@@ -86,15 +87,15 @@ internal class ItemUiContext_GetItemContextInteractions_Patch : ModulePatch
             return;
         }
 
-        if (____currentContextInteractions is not BaseItemContextInteractions baseItemContextInteractions)
+        if (currentContextInteractions.TryCast<BaseItemContextInteractions>() == null)
         {
 #if DEBUG
-            Logger.LogWarning($"Was not ContextInteractionsAbstractClass, was {____currentContextInteractions.GetType().Name}");
+            Logger.LogWarning($"Was not ContextInteractionsAbstractClass, was {currentContextInteractions.GetIl2CppType().Name}");
 #endif
             return;
         }
 
-        if (!____currentContextInteractions.AllInteractions.Contains(EItemInfoButton.AddOffer))
+        if (!currentContextInteractions.AllInteractions.AsManaged().Contains(EItemInfoButton.AddOffer))
         {
 #if DEBUG
             Logger.LogWarning("Does not contain add to flea, skipping");
@@ -110,7 +111,7 @@ internal class ItemUiContext_GetItemContextInteractions_Patch : ModulePatch
             return;
         }
 
-        if (itemContext.Item.Parent.Container.ParentItem.TemplateId == "55d7217a4bdc2d86028b456d") // fix for UI Fixes
+        if (itemContext.Item.Parent.Container.ParentItem.StringTemplateId == "55d7217a4bdc2d86028b456d") // fix for UI Fixes
         {
             return;
         }
@@ -128,31 +129,24 @@ internal class ItemUiContext_GetItemContextInteractions_Patch : ModulePatch
 
         if (MultiSelect.Count > 1)
         {
-            MultiSell.HandleMultiSelectSell(ragFair, __instance, ____inventoryController);
+            MultiSell.HandleMultiSelectSell(ragFair, __instance, inventoryController);
             return;
         }
 
-        var cont = (InteractionButtonsContainer)InteractionButtonsContainerHelper.InteractionButtonsContainerRef.GetValue(__instance.ContextMenu);
-        var button = cont.GetButton(new("QUICKOFFER", "Fetching...",
-            ClickQuickOffer, ResourcesCache.Pop<Sprite>("Characteristics/Icons/AddOffer")));
+        var button = __instance.ContextMenu.CreateQuickOfferButton(ClickQuickOffer);
 
-        _postPriceData = new PostPriceData(ragFair, ____inventoryController, itemContext,
+        _postPriceData = new PostPriceData(ragFair, inventoryController, itemContext,
             __instance.Handbook, Input.GetKey(KeyCode.LeftShift), button);
 
-        ragFair._tradingSession.RagfairGetPrices(ReceivedPrices);
-    }
-
-    private static void ReceivedPrices(Result<Dictionary<string, float>> result)
-    {
-        _postPriceData.RagFair.CG_RefreshItemPrices(result);
-        _postPriceData.RagFair.GetMarketPrices(_postPriceData.Item.TemplateId, SetPrices);
+        ragFair.RefreshItemPrices();
+        ragFair.GetMarketPrices(itemContext.Item.StringTemplateId, (Action<ItemMarketPrices>)SetPrices);
     }
 
     private static void HandlePostAddOffer()
     {
         if (!CSF_Plugin.SkipMode.Value)
         {
-            foreach ((var item, var address) in _postPriceData.OfferDict)
+            foreach ((var item, var address) in _postPriceData.Offers)
             {
                 address.RaiseRemoveEvent(item,
                     address.Equals(item.CurrentAddress) ? CommandStatus.Failed : CommandStatus.Succeed,
@@ -187,18 +181,13 @@ internal class ItemUiContext_GetItemContextInteractions_Patch : ModulePatch
 #if DEBUG
             Logger.LogInfo("Posting all of similar type");
 #endif
-            CompoundItem[] array =
-            [
-                _postPriceData.InventoryController.Inventory.Stash
-            ];
-            using RagfairNewOfferContext helper = new(array[0].Grids[0], _postPriceData.InventoryController);
             var item = _postPriceData.Item;
-            _postPriceData.Items = [.. _postPriceData.Item.Parent.Container.Items.Where(i => i.Compare(_postPriceData.Item)
+            _postPriceData.Items = [.. _postPriceData.Item.Parent.Container.Items.AsManaged().Where(i => i.Compare(_postPriceData.Item)
                 && i.CanSell()
-                && RagFair.CanBeSelectedAtRagfair(item, helper._itemController, out var error))
+                && _postPriceData.RagFair.CanBeSelectedAtRagfair(i, _postPriceData.InventoryController, out _))
                 .OrderBy(i =>
                 {
-                    if (i != item)
+                    if (!i.IsSame(item))
                     {
                         return 2;
                     }
@@ -275,7 +264,7 @@ internal class ItemUiContext_GetItemContextInteractions_Patch : ModulePatch
         for (var i = 0; i < _postPriceData.Items.Count; i++)
         {
             var item = _postPriceData.Items[i];
-            _postPriceData.OfferDict.Add(item, item.Parent);
+            _postPriceData.Offers.Add((item, item.Parent));
             if (!CSF_Plugin.SkipMode.Value)
             {
                 _postPriceData.Item.Parent.RaiseRemoveEvent(item, CommandStatus.Begin, _postPriceData.InventoryController);
@@ -309,6 +298,7 @@ internal class ItemUiContext_GetItemContextInteractions_Patch : ModulePatch
         }
 
         Singleton<GUISounds>.Instance.PlayUISound(EUISoundType.TradeOperationComplete);
-        _postPriceData.RagFair.AddOffer(false, toPost, [postData], HandlePostAddOffer);
+        _postPriceData.RagFair.AddOffer(false, new Il2CppStringArray(toPost), new Il2CppReferenceArray<BarterTemplate>([postData]),
+            (Action)HandlePostAddOffer);
     }
 }
